@@ -168,7 +168,7 @@ def test_task_instruction_uses_gaia_run_prompt(dataset):
 
 
 def test_run_scores_final_answer(dataset):
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     invoker = FakeTerminalInvoker("Working it out.\nFINAL ANSWER: 4")
     result = adapter.run_task(task, agent_invoker=invoker)
@@ -180,7 +180,7 @@ def test_run_scores_final_answer(dataset):
 
 
 def test_wrong_answer_fails(dataset):
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     result = adapter.run_task(task, agent_invoker=FakeTerminalInvoker("FINAL ANSWER: 5"))
     assert result.passed is False
@@ -217,7 +217,7 @@ def test_attachment_available_to_custom_invoker(dataset):
         "task_id": "file", "Question": "Read the file", "Final answer": "hello",
         "file_name": "question.txt",
     }))
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     invoker = FakeTerminalInvoker("FINAL ANSWER: hello")
     assert adapter.run_task(task, agent_invoker=invoker).passed
@@ -229,7 +229,7 @@ def test_missing_attachment_is_an_execution_error(dataset):
     dataset.write_text(json.dumps({
         "task_id": "file", "Question": "Read", "Final answer": "hello", "file_name": "missing.txt",
     }))
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     result = adapter.run_task(next(iter(adapter.list_tasks())), agent_invoker=FakeInvoker("hello"))
     assert "attachment not found" in result.error
 
@@ -288,6 +288,7 @@ def test_harbor_environment_runs_task_and_uploads_attachment(dataset, monkeypatc
             return SimpleNamespace(submitted=True, error=None)
 
     adapter = GAIAAdapter(dataset_path=dataset, environment="harbor")
+    monkeypatch.setattr(adapter, "_check_docker_available", lambda: (True, ""))
     task = next(iter(adapter.list_tasks()))
     result = adapter.run_task(task, agent_invoker=SubmittedInvoker())
 
@@ -305,10 +306,25 @@ def test_harbor_environment_runs_task_and_uploads_attachment(dataset, monkeypatc
                for command in captured["commands"])
 
 
-def test_environment_defaults_to_subprocess_and_validates_mode(dataset):
-    assert GAIAAdapter(dataset_path=dataset)._environment_mode == "subprocess"
+def test_environment_defaults_to_harbor_and_validates_mode(dataset):
+    assert GAIAAdapter(dataset_path=dataset)._environment_mode == "harbor"
+    assert GAIAAdapter(dataset_path=dataset, environment="subprocess")._environment_mode == "subprocess"
     with pytest.raises(ValueError, match="GAIA environment"):
         GAIAAdapter(dataset_path=dataset, environment="unknown")
+
+
+def test_harbor_falls_back_to_subprocess_when_docker_is_unavailable(dataset, monkeypatch, caplog):
+    adapter = GAIAAdapter(dataset_path=dataset)
+    monkeypatch.setattr(adapter, "_check_docker_available", lambda: (False, "docker CLI not found on PATH"))
+    task = next(iter(adapter.list_tasks()))
+    invoker = FakeTerminalInvoker("FINAL ANSWER: 4")
+
+    result = adapter.run_task(task, agent_invoker=invoker)
+
+    assert result.passed is True
+    assert isinstance(invoker.calls[0][1]["environment"], object)
+    assert hasattr(invoker.calls[0][1]["environment"], "work_dir")
+    assert "falling back to local subprocess execution" in caplog.text
 
 
 def test_environment_mode_can_be_selected_with_environment_variable(dataset, monkeypatch):
@@ -317,7 +333,7 @@ def test_environment_mode_can_be_selected_with_environment_variable(dataset, mon
 
 
 def test_local_shell_runs_in_task_workspace(dataset):
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     invoker = FakeTerminalInvoker("FINAL ANSWER: 4")
     result = adapter.run_task(task, agent_invoker=invoker)
@@ -342,7 +358,7 @@ def test_existing_invoker_writes_and_submits_answer(dataset, monkeypatch):
     monkeypatch.setattr("src.agent_loops.litellm_terminal_loop.litellm.completion", completion)
     monkeypatch.setattr("src.agent_loops.litellm_terminal_loop.enable_langfuse", lambda: None)
     cfg = RunConfig(benchmark="gaia", model="example/model", max_turns=2)
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     result = adapter.run_task(task, agent_invoker=_build_invoker(cfg))
     assert result.passed is True
@@ -356,7 +372,7 @@ def test_unsubmitted_terminal_task_is_an_execution_error(dataset):
         def invoke(self, instruction, **kwargs):
             return SimpleNamespace(submitted=False, error=None)
 
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     result = adapter.run_task(next(iter(adapter.list_tasks())), agent_invoker=UnsubmittedInvoker())
     assert "did not submit" in result.error
 
@@ -366,7 +382,7 @@ def test_generic_invoker_does_not_need_run_context(dataset):
         def invoke(self, instruction, *, environment=None, metadata=None, session_hint=None):
             return "FINAL ANSWER: 4"
 
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     task = next(iter(adapter.list_tasks()))
     result = adapter.run_task(task, agent_invoker=GenericInvoker(), run_context=object())
     assert result.passed is True
@@ -377,7 +393,7 @@ def test_submitted_task_without_answer_is_an_execution_error(dataset):
         def invoke(self, instruction, **kwargs):
             return SimpleNamespace(submitted=True, error=None)
 
-    adapter = GAIAAdapter(dataset_path=dataset)
+    adapter = GAIAAdapter(dataset_path=dataset, environment="subprocess")
     result = adapter.run_task(next(iter(adapter.list_tasks())), agent_invoker=EmptyInvoker())
     assert "did not write gaia_answer.txt" in result.error
 

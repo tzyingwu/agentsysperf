@@ -24,9 +24,10 @@ either selection. For example:
 
     env AGENTSYSPERF_GAIA_LEVEL=1 agentsysperf run -b gaia --num-tasks 3 --model gpt-4o-mini
 
-By default, the agent uses local subprocess execution. Set
-AGENTSYSPERF_GAIA_ENVIRONMENT=harbor to run each task in a Harbor Docker
-environment, or set it to subprocess to select local execution explicitly.
+By default, the agent uses a Harbor Docker environment per task. If Docker or
+the Docker Compose plugin is unavailable, execution falls back to local
+subprocess mode with a warning. Set AGENTSYSPERF_GAIA_ENVIRONMENT=subprocess
+to select local execution explicitly.
 The Harbor image defaults to python:3.12-slim and can be overridden with
 AGENTSYSPERF_GAIA_DOCKER_IMAGE.
 
@@ -49,6 +50,7 @@ import os
 import re
 import shutil
 import string
+import subprocess
 import tempfile
 from inspect import signature
 from pathlib import Path
@@ -85,8 +87,9 @@ class GAIAAdapter:
         Restrict the adapter to one GAIA level (1, 2, or 3). Defaults to
         ``AGENTSYSPERF_GAIA_LEVEL`` when set.
     environment : str, optional
-        ``"subprocess"`` (default) or ``"harbor"``. Defaults to
-        ``AGENTSYSPERF_GAIA_ENVIRONMENT`` when set.
+        ``"harbor"`` (default) or ``"subprocess"``. Defaults to
+        ``AGENTSYSPERF_GAIA_ENVIRONMENT`` when set. Harbor falls back to
+        subprocess when Docker or Docker Compose is unavailable.
     docker_image : str, optional
         Base image used in Harbor mode. Defaults to
         ``AGENTSYSPERF_GAIA_DOCKER_IMAGE`` or ``"python:3.12-slim"``.
@@ -116,7 +119,7 @@ class GAIAAdapter:
             raise ValueError("GAIA level must be 1, 2, or 3")
         self._level = str(configured_level) if configured_level is not None else None
         self._environment_mode = (
-            environment or os.environ.get("AGENTSYSPERF_GAIA_ENVIRONMENT", "subprocess")
+            environment or os.environ.get("AGENTSYSPERF_GAIA_ENVIRONMENT", "harbor")
         ).strip().lower()
         if self._environment_mode not in ("subprocess", "harbor"):
             raise ValueError(
@@ -130,10 +133,40 @@ class GAIAAdapter:
         )
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*", self._docker_image):
             raise ValueError("GAIA Docker image must be a valid image reference")
+        self._docker_availability: Optional[tuple[bool, str]] = None
+        self._harbor_fallback_logged = False
         self._dataset_path = Path(
             dataset_path or os.environ.get("AGENTSYSPERF_GAIA_DATA")
             or Path.home() / ".agentsysperf/datasets/gaia/validation/metadata.jsonl"
         ).expanduser()
+
+    def _check_docker_available(self) -> tuple[bool, str]:
+        """Check once whether Docker and its Compose plugin are usable."""
+        if self._docker_availability is not None:
+            return self._docker_availability
+
+        if shutil.which("docker") is None:
+            self._docker_availability = (False, "docker CLI not found on PATH")
+            return self._docker_availability
+
+        for command in (["docker", "info"], ["docker", "compose", "version"]):
+            try:
+                result = subprocess.run(
+                    command, capture_output=True, text=True, timeout=10, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                self._docker_availability = (False, f"{' '.join(command)} failed: {error}")
+                return self._docker_availability
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout).strip()
+                self._docker_availability = (
+                    False,
+                    f"{' '.join(command)} failed" + (f": {detail}" if detail else ""),
+                )
+                return self._docker_availability
+
+        self._docker_availability = (True, "")
+        return self._docker_availability
 
     # ─── BenchmarkAdapter Protocol ───────────────────────────────────
 
@@ -255,6 +288,17 @@ class GAIAAdapter:
             with tempfile.TemporaryDirectory(prefix="agentsysperf-gaia-") as temporary_dir:
                 work_dir = Path(temporary_dir)
                 harbor_mode = self._environment_mode == "harbor"
+                if harbor_mode:
+                    docker_available, reason = self._check_docker_available()
+                    if not docker_available:
+                        harbor_mode = False
+                        if not self._harbor_fallback_logged:
+                            logger.warning(
+                                "Harbor requested but Docker is unavailable (%s); "
+                                "falling back to local subprocess execution",
+                                reason,
+                            )
+                            self._harbor_fallback_logged = True
                 harbor_task_path = work_dir / "harbor-task"
                 harbor_environment = None
                 answer_path = "gaia_answer.txt"
