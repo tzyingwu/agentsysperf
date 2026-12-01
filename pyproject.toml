@@ -187,6 +187,7 @@ select = ["E9", "F811", "F821"]
 synthetic_cpu = "src.benchmarks.synthetic_cpu:SyntheticCpuAdapter"
 terminal_bench = "src.benchmarks.terminal_bench:TerminalBenchAdapter"
 openclaw = "src.benchmarks.openclaw:OpenClawAdapter"
+gaia = "src.benchmarks.gaia:GAIAAdapter"
 swe_bench = "src.benchmarks.swe_bench:SWEBenchAdapter"
 tau_bench = "src.benchmarks.tau_bench:TauBenchAdapter"
 vllm_inference = "src.benchmarks.vllm_inference:VLLMInferenceAdapter"

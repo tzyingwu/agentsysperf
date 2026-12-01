@@ -12,7 +12,7 @@ Active runtime + working harness. Three parts, all live on `main`:
 
 8 Protocols govern plugins: BenchmarkAdapter, AgentInvoker, Measurement, OptimizationProfilePlugin, HardwareTelemetryPlugin, Analyzer, ResultStore, ReportGenerator. What's wired today:
 
-- **6 BenchmarkAdapters** — synthetic_cpu (9 workloads), terminal_bench (Harbor/Terminus-2), openclaw, swe_bench, tau_bench, vllm_inference.
+- **7 BenchmarkAdapters** — synthetic_cpu (9 workloads), terminal_bench (Harbor/Terminus-2), openclaw, swe_bench, tau_bench, vllm_inference, gaia.
 - **4 Measurements** — l1_subspan (per-span psutil), l1_system (node-level CPU/runqueue/ctx-switch/mem from /proc), l3_perf (perf-stat, target = system / self / pid:N / cgroup:PATH), perfspect (TMA, Intel). Deeper Intel TMA/EDP telemetry (EMON) is available on Intel hosts through a separate plugin and is not part of the vendor-neutral core.
 - **7 Analyzers** — cpu_bound, cache, memory_leak, memory_bandwidth, breakdown, phase_profiler, scaling (concurrency knee + bottleneck).
 - **6 OptimizationProfilePlugins** — base + 5 Xeon variants; declarative specs only today, `agentsysperf run` does not yet apply or engagement-verify a profile (see the status note under Examples). **1 HardwareTelemetryPlugin** — perf_stat (generic events; vendor-aware telemetry is a future plugin).

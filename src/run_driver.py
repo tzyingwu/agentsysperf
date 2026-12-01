@@ -316,6 +316,20 @@ def _build_adapter_and_tasks(cfg: RunConfig):
         specs = list(adapter.list_tasks(include=cfg.tasks, limit=limit))
         return adapter, specs
 
+    if cfg.benchmark == "gaia":
+        from src.benchmarks.gaia import GAIAAdapter
+        options = dict(cfg.adapter_kwargs or {})
+        adapter = GAIAAdapter(**options)
+        limit = None if cfg.full or cfg.tasks or cfg.num_tasks is None else cfg.num_tasks
+        specs = list(adapter.list_tasks(include=cfg.tasks, limit=limit))
+        if cfg.tasks:
+            missing = set(cfg.tasks) - {spec.id for spec in specs}
+            if missing:
+                raise ValueError(f"GAIA task(s) not found: {', '.join(sorted(missing))}")
+        if not specs:
+            raise ValueError("No GAIA validation tasks found")
+        return adapter, specs
+
     if cfg.benchmark in ("terminal-bench", "terminal_bench"):
         from src.benchmarks.terminal_bench import TerminalBenchAdapter
         names = (
@@ -495,6 +509,7 @@ def run_benchmark(cfg: RunConfig, *, store: Any = None, stamp: Optional[int] = N
 
     task_results: List = []
     passed = 0
+    gaia_level_counts: dict[str, list[int]] = {}
     execution_failures = 0
     oracle_failures = 0
     coverage: Optional[RunCoverage] = None
@@ -609,6 +624,10 @@ def run_benchmark(cfg: RunConfig, *, store: Any = None, stamp: Optional[int] = N
                     print(f" {_status} ({dur:.1f}s)", flush=True)
                     ok = bool(result and result.passed)
                     passed += ok
+                    if cfg.benchmark == "gaia":
+                        counts = gaia_level_counts.setdefault(spec.difficulty or "unknown", [0, 0])
+                        counts[0] += int(ok)
+                        counts[1] += 1
                     if task_execution_failed or result is None or result.error:
                         execution_failures += 1
                     elif (result.extra or {}).get("oracle_run") and not result.passed:
@@ -658,6 +677,9 @@ def run_benchmark(cfg: RunConfig, *, store: Any = None, stamp: Optional[int] = N
     finally:
         ex.shutdown(wait=False)
         adapter.teardown() if hasattr(adapter, "teardown") else None
+
+    for level, (level_passed, level_total) in sorted(gaia_level_counts.items()):
+        print(f"  Level {level}: {level_passed}/{level_total} ({level_passed / level_total:.1%})", flush=True)
 
     if coverage is not None:
         for line in coverage.as_lines():
